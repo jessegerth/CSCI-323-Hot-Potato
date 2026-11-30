@@ -1,4 +1,6 @@
 .pio/
 .venv/
+.vscode/
 __pycache__/
-include/wifi_config.h
+/nesso/include/wifi_config.h
+/website/nesso-files/hot-potato-nesso-n1.bin

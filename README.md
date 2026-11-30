@@ -1,76 +1,133 @@
 # CSCI 323 Hot Potato
 
-The Python host shows the question, connected players, and who has the potato. It loads its prompts from [host/questions.json](host/questions.json) on startup. Nesso N1 controllers can join over Wi-Fi or Bluetooth LE (BLE) in the same round.
+Play Hot Potato on [donkee.app](https://donkee.app/). The host and other players can use their phone browsers. The Python bridge adds optional Nesso N1 controllers over Wi-Fi or Bluetooth LE.
 
-## Run the host
-
-From the project root, use Python 3.9 or newer with Tkinter. You can check your Tkinter installation with `python3 -m tkinter`.
-
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r host/requirements.txt
-python host/main.py
-```
-
-For Wi-Fi only, run `python3 host/main.py --no-ble`. To play with three simulated players on the computer, run `python3 host/main.py --demo`. Either command works with Tkinter and the Python standard library alone.
-
-On macOS, allow Bluetooth access for the terminal or app running Python if prompted. BLE controllers join automatically when the host is scanning.
+| Folder | Contents |
+| --- | --- |
+| [nesso/](nesso/) | Nesso N1 firmware and PlatformIO configuration |
+| [website/](website/) | PHP game, browser interface, questions, and deployment files |
+| [bridge/](bridge/) | Downloadable Python bridge with inline uv dependencies |
 
 ## Play on donkee.app
 
-From the project root on the Mac that hosts the game, run:
+1. Select **Create room** and share the four-digit code. Players can enter their name and the code under **Join game**.
+2. With at least two joined players, the host selects **Start round**. The host sees the player list and whose turn it is while the joined players take turns. Keep the page in the foreground while playing.
+3. When you have the potato, say a correct answer aloud and tap **Pass potato** or press **KEY1** on a Nesso.
+
+The timer is hidden. When it expires, the game names the player holding the potato. The host can select **Next round** or use **Skip round** during play to start a fresh question. Players who join mid-round can take a turn in the next round.
+
+## Connect Nesso controllers
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). On donkee.app, open **Connect Nesso controllers** and download `nesso_bridge.py`. Run the following from the download folder.
 
 ```sh
-sh deploy/play-online.sh
+uv run nesso_bridge.py
 ```
 
-The launcher opens the VPS tunnel and starts the desktop host. Unlock the VPS SSH key if your terminal prompts for its passphrase. Use `sh deploy/play-online.sh --no-ble` for browser and Wi-Fi play, or `sh deploy/play-online.sh --demo` to add three simulated players.
+Enter the four-digit game code in the bridge window and select **Connect**. Leave the bridge running while you play. Allow Python to use Bluetooth and the local network if prompted. Wi-Fi boards discover the bridge over UDP port 8765 and communicate over TCP port 8765. Put the board and computer on the same Wi-Fi network. If the network isolates devices, use BLE or a network that allows direct device-to-device connections.
 
-1. Open [donkee.app](https://donkee.app/) on a phone, tablet, or computer. Enter the four-digit **Browser join code** from the desktop window. Use **Copy** next to the code to put it on the host’s clipboard.
-2. Match the browser’s player name to the entry in the desktop window. The host can start the round when at least two browser or Nesso players are connected.
-3. When your browser says **You have the potato!**, answer aloud and tap **Pass potato**. Keep the page in the foreground while playing. The host times out a controller after five seconds without a check-in.
+uv installs Bleak automatically from the script metadata. The bridge needs Python 3.9 or newer with Tkinter. If the selected Python is missing Tkinter, run `uv run --python <path-to-python> nesso_bridge.py` with an interpreter that provides it.
 
-### VPS connection
-
-This uses **HTTP**, option B. nginx serves the browser page over HTTPS from the VPS and forwards only the browser check-in requests to its loopback port 18766. The Mac opens an outbound SSH tunnel that forwards these HTTP requests to its own loopback port 8766. No router port forwarding is needed. Closing the desktop host ends the tunnel. The join page remains available and shows an offline message when players try to join with the host closed.
-
-For local browser testing, start `python host/main.py --web-port 8766` and visit [the local game page](http://127.0.0.1:8766/hot-potato/). On the VPS, the assets from `host/browser/` are served from `/var/www/hot-potato/`. The [HTTPS routes](deploy/nginx.hot-potato.conf) and [HTTP home page redirect](deploy/nginx.hot-potato-http.conf) are installed as `nginx.ssl.conf_hot-potato` and `nginx.conf_hot-potato` under `/home/Jesse/conf/web/donkee.app/`.
+From this repository, run `uv run bridge/nesso_bridge.py`. Add `--no-ble` after the script path for Wi-Fi only.
 
 ## Flash a Nesso N1
 
-Open this folder in PlatformIO. The project uses `platformio.ini` at the root, `src/main.cpp` for firmware, and `include/` for configuration headers.
+Open the [Nesso firmware installer](https://donkee.app/nesso-files) in Chrome or Edge on a computer. Connect the board with a USB-C data cable, hold its side **Power** button to enter bootloader mode, and select **Install firmware**. The Nesso starts in Bluetooth mode until Wi-Fi is configured.
 
-For Wi-Fi, copy `include/wifi_config.example.h` to `include/wifi_config.h` and set the network name, password, and computer's LAN IP address. Connect the computer and Nesso to the same network. The host listens on TCP port 8765 by default. If you start the host with a different `--port`, set `GAME_PORT` to the same value before uploading.
+### Set up Wi-Fi over USB
 
-For BLE only, you can leave the Wi-Fi header absent. With the header configured, a freshly flashed board defaults to Wi-Fi unless a mode has already been saved. Tap KEY2 on the Nesso to restart it in the other mode. The board remembers its selection across restarts.
+After installation, close the flashing dialog and let the board start normally. Leave it plugged in and open [Set up Nesso Wi-Fi](https://donkee.app/nesso-files/wifi). Enter the network name and password and select the board’s serial port. The browser sends the credentials over USB. The Nesso saves them after joining successfully and restarts in Wi-Fi mode. Keep the bridge computer on the same network. Tap **KEY2** to switch between Wi-Fi and Bluetooth.
 
-Connect each board by USB and upload through PlatformIO, or run:
+If Wi-Fi works but automatic bridge discovery fails, enter the IPv4 address shown in the bridge window under **Connect directly to the bridge** on the Wi-Fi setup page. The board uses that address until you save a blank address to restore automatic discovery. **Check connection** reports whether the board reached the bridge. The two devices need a network route between them.
 
-```sh
-pio run -t upload
-```
+### Build and flash with PlatformIO
 
-Match the full ID shown on each Nesso screen to its entry under **Connected players** in the Python window. The top-right corner of the Nesso screen shows its battery percentage. The host discovers BLE controllers automatically. Each advertises as `HotPotato-<ID>`.
+Open the `nesso/` folder in PlatformIO. For optional build-time defaults, copy `nesso/include/wifi_config.example.h` to `nesso/include/wifi_config.h`. Credentials saved over USB take precedence. Leave `GAME_HOST` blank for automatic discovery or set it to the bridge computer’s LAN address as a fallback. If you use a different `--port` in the bridge, set `GAME_PORT` to the same value before uploading.
 
-### If PlatformIO cannot find the upload port
+For BLE only, leave the Wi-Fi header absent. When Wi-Fi is configured, a freshly flashed board defaults to Wi-Fi unless it has a saved mode. Tap **KEY2** to restart in the other mode.
 
-1. Connect the Nesso directly to your computer with a USB-C data cable. On macOS, unlock the Mac and select **Allow** if it asks to connect the accessory.
-2. With USB connected, press and hold the Nesso's side **Power** button to enter download mode. Release it and run `pio device list`. [Nesso N1 user manual](https://docs.arduino.cc/tutorials/nesso-n1/user-manual)
-3. Use the new serial port from that list. On macOS it typically starts with `/dev/cu.usbmodem`. Replace the example port below with the one you see. [PlatformIO upload options](https://docs.platformio.org/en/stable/userguide/cmd_run.html)
+Connect the board over USB and upload from the repository root.
 
 ```sh
-pio run -e nesso_n1 -t upload --upload-port /dev/cu.usbmodem12301
+pio run -d nesso -t upload
 ```
 
-If the list still shows only Bluetooth and debug ports, try another USB data cable or another port on the Mac, then repeat the download-mode step.
+Match the full ID on the Nesso screen to the website’s **Players** list. In BLE mode, each board advertises as `HotPotato-<ID>`.
 
-## Play
+If PlatformIO cannot find the board, use a USB-C data cable. On macOS, unlock the Mac and allow the accessory if prompted. Hold the Nesso’s side **Power** button to enter download mode and run `pio device list`. Pass the resulting port to `pio run -d nesso -t upload --upload-port <device>`. [Nesso N1 user manual](https://docs.arduino.cc/tutorials/nesso-n1/user-manual)
 
-1. Connect at least two controllers and select **Start round**. The laptop displays a prompt, picks the first holder, and starts a hidden timer.
-2. The holder's screen highlights their turn. The holder says a correct answer out loud, and the group judges it together. Press **KEY1** on a Nesso or **Pass potato** in the browser to pass to the next connected player in the round. In demo mode, the desktop also has a **Pass potato** button.
-3. When the timer expires, the laptop names the loser and that player's controller displays **You lost**. Select **Next round** for another question.
+## Install on your own VPS
 
-Players who join mid-round can play in the following round. If the current holder disconnects, the round ends once the host detects the lost connection.
+These steps use Debian or Ubuntu with nginx and PHP 8.1 or newer. Point a DNS record for your hostname at the VPS and allow inbound TCP ports 80 and 443. Use your actual hostname in place of `potato.example.com`.
 
-Select **Skip round** during play to start a new question with a fresh hidden timer and a randomly selected holder. The skipped round has no loser.
+### Prepare the release on your computer
+
+From the repository root, build the firmware with PlatformIO. The build script excludes local Wi-Fi credentials.
+
+```sh
+sh website/deploy/build-nesso-firmware.sh
+```
+
+Replace `donkee.app` in `bridge/nesso_bridge.py` with your hostname so the downloadable bridge connects to your VPS by default. Update the HTTPS fallback link in `website/nesso-files.php` to use your hostname as well. Copy the `website/` and `bridge/` folders to the VPS, including the generated `website/nesso-files/hot-potato-nesso-n1.bin`.
+
+```sh
+tar -czf hot-potato-site.tar.gz website bridge
+scp hot-potato-site.tar.gz your-user@potato.example.com:~/
+```
+
+### Install and configure the site on the VPS
+
+Install nginx, PHP-FPM, and Certbot. Run the remaining commands from the directory where you unpack the release.
+
+```sh
+sudo apt update
+sudo apt install nginx php-cli php-fpm certbot python3-certbot-nginx
+mkdir -p ~/hot-potato
+tar -xzf ~/hot-potato-site.tar.gz -C ~/hot-potato
+cd ~/hot-potato
+php -v
+ls /run/php/php*-fpm.sock
+```
+
+Set `php_socket` to the PHP-FPM socket shown above and set `site` to your hostname. The standard Debian and Ubuntu PHP-FPM pool runs as `www-data`. If you use a custom pool, give its user ownership of the room directory.
+
+```sh
+site=potato.example.com
+php_socket=/run/php/php8.2-fpm.sock
+test -S "$php_socket"
+
+sudo install -d -m 0755 /opt/hot-potato/current/nesso-files
+sudo install -d -o www-data -g www-data -m 0700 /var/lib/hot-potato
+sudo install -m 0644 website/*.php website/game.js website/game.css \
+  website/website.css website/questions.json website/favicon.svg \
+  bridge/nesso_bridge.py /opt/hot-potato/current/
+sudo install -m 0644 website/nesso-files/installer.css \
+  website/nesso-files/manifest.json website/nesso-files/wifi-setup.js \
+  website/nesso-files/hot-potato-nesso-n1.bin /opt/hot-potato/current/nesso-files/
+
+sed -e "s|/run/php/php8.5-fpm-donkee.app.sock|$php_socket|g" \
+  -e 's|/home/Jesse/tmp/hot-potato-state|/var/lib/hot-potato|' \
+  -e 's|include fastcgi_params;|include /etc/nginx/fastcgi_params;|' \
+  website/deploy/nginx.hot-potato.conf |
+  sudo tee /etc/nginx/snippets/hot-potato.conf >/dev/null
+
+sudo tee /etc/nginx/sites-available/hot-potato >/dev/null <<EOF
+server {
+    listen 80;
+    server_name ${site};
+    include /etc/nginx/snippets/hot-potato.conf;
+    location / { return 404; }
+}
+EOF
+sudo ln -s /etc/nginx/sites-available/hot-potato /etc/nginx/sites-enabled/hot-potato
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx --redirect -d "$site"
+```
+
+The nginx include exposes the game routes and downloads, with room state stored separately under `/var/lib/hot-potato`. HTTPS enables the browser’s USB installer and Wi-Fi setup. Open `https://potato.example.com/`, create a room, and join from a second browser. Open `/nesso-files` to check the installer and bridge download. [nginx FastCGI reference](https://nginx.org/en/docs/http/ngx_http_fastcgi_module.html) · [Certbot setup](https://certbot.eff.org/instructions)
+
+## Deploy to donkee.app
+
+From the repository root on a computer with PlatformIO, run `sh website/deploy/build-nesso-firmware.sh` to generate the public firmware. It builds without the local Wi-Fi configuration. Include the generated `website/nesso-files/hot-potato-nesso-n1.bin` in the release copied to the VPS.
+
+Run `sudo sh website/deploy/install-website.sh` from the repository root on the donkee.app VPS. The site requires PHP 8.1 or newer. The installer packages a release under `/opt/hot-potato`, validates the Hestia nginx configuration, and reloads nginx. The PHP-FPM pool writes room state outside the public routes. Rooms expire after two hours of inactivity.
