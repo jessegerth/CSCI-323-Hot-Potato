@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171717">
+  <title>Hot Potato</title>
+  <link rel="stylesheet" href="/hot-potato/game.css">
+  <script src="/hot-potato/game.js" defer></script>
+</head>
+<body>
+  <main data-state="join">
+    <header>
+      <h1>Hot Potato</h1>
+      <p id="player" hidden></p>
+    </header>
+    <form id="join-form">
+      <label for="code">Join code</label>
+      <p>Use the 4-digit code shown in the host’s Hot Potato window.</p>
+      <input id="code" name="code" required pattern="[0-9]{4}" maxlength="4"
+             inputmode="numeric" spellcheck="false" autocomplete="off"
+             aria-describedby="join-status">
+      <button type="submit">Join game</button>
+      <p id="join-status" role="status"></p>
+    </form>
+    <section id="round" hidden>
+      <p id="status" role="status" aria-atomic="true"></p>
+      <h2 id="question" aria-live="polite"></h2>
+      <p id="instruction"></p>
+      <button id="pass" type="button" disabled>Pass potato</button>
+    </section>
+    <noscript>Enable JavaScript to use this browser as a controller.</noscript>
+  </main>
+</body>
+</html>
