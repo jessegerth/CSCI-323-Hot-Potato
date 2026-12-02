@@ -1,9 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Script from "next/script";
-import type { ComponentType, ReactNode } from "react";
-
-const EspWebInstallButton = "esp-web-install-button" as unknown as ComponentType<{ manifest?: string; children?: ReactNode }>;
 
 export const metadata: Metadata = { title: "Install Nesso firmware | Hot Potato" };
 
@@ -33,12 +30,12 @@ export default function NessoInstaller() {
           <p className="border-s-2 border-accent ps-3 text-muted">
             Installing Hot Potato replaces the firmware on the board and can clear saved settings.
           </p>
-          <EspWebInstallButton manifest="/nesso-files/manifest.json">
+          <esp-web-install-button manifest="/nesso-files/manifest.json">
             <button type="button" className="action" slot="activate">Install firmware</button>
             <p slot="unsupported">Use Chrome or Edge on a computer to install from this page.</p>
             <p slot="not-allowed">Open the installer on <a className="text-link" href="https://donkee.app/nesso-files">donkee.app over HTTPS</a>.</p>
             <p className="installer-fallback">The browser installer needs JavaScript. You can also download the firmware below.</p>
-          </EspWebInstallButton>
+          </esp-web-install-button>
           <a className="text-link justify-self-start" href="/nesso-files/hot-potato-nesso-n1.bin" download>Download firmware (.bin)</a>
         </section>
         <section className="panel" aria-labelledby="connect-title">

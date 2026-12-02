@@ -12,7 +12,6 @@ type Room = {
   sequence: number; question: string; deck: string[]; order: string[]; holder: string | null;
   loser: string | null; deadline: number; turn: number; round: number; message: string;
 };
-type RecordUpdate<State, Result> = { __record: State; value: Result };
 type RateRecord = { minute: number; ips: Record<string, Partial<Record<"create" | "join", number>>> };
 type Device = { id: string; transport: "Wi-Fi" | "BLE"; turn: number };
 export class GameError extends Error {
@@ -31,13 +30,9 @@ function hasErrorCode(error: unknown, code: string) {
   return error instanceof Error && "code" in error && error.code === code;
 }
 
-function replacesRecord<State, Result>(result: Result | RecordUpdate<State, Result>): result is RecordUpdate<State, Result> {
-  return typeof result === "object" && result !== null && Object.hasOwn(result, "__record");
-}
-
 async function updateRecord<State, Result>(
   key: string,
-  update: (record: State | null) => Result | RecordUpdate<State, Result>,
+  update: (entry: { record: State | null }) => Result,
 ): Promise<Result> {
   const dir = stateDir();
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -58,18 +53,16 @@ async function updateRecord<State, Result>(
     }
   }
   try {
-    let record: State | null = null;
-    try { record = JSON.parse(await readFile(file, "utf8")) as State | null; }
+    const entry: { record: State | null } = { record: null };
+    try { entry.record = JSON.parse(await readFile(file, "utf8")); }
     catch (error) { if (!hasErrorCode(error, "ENOENT")) throw error; }
-    const updateResult = update(record);
-    const replacement = replacesRecord(updateResult);
-    if (replacement) record = updateResult.__record;
-    if (record !== null) {
+    const result = update(entry);
+    if (entry.record !== null) {
       const temp = path.join(dir, `write-${id()}.tmp`);
-      await writeFile(temp, JSON.stringify(record), { mode: 0o600 });
+      await writeFile(temp, JSON.stringify(entry.record), { mode: 0o600 });
       await rename(temp, file);
     }
-    return replacement ? updateResult.value : updateResult;
+    return result;
   } finally { await rm(lock, { recursive: true, force: true }); }
 }
 
@@ -140,7 +133,7 @@ function passPotato(room: Room, playerId: string, turn: number, now: number) {
   for (const peer of next) if (room.players[peer] && connected(room.players[peer], now)) { room.holder = peer; break; }
   advanceTurn(room);
 }
-function playerStatus(room: Room, playerId: string): [string, number] {
+function playerStatus(room: Room, playerId: string): ["H" | "L" | "W" | "R", number] {
   if (room.holder === playerId) return ["H", room.turn];
   if (room.loser === playerId) return ["L", 0];
   if (room.holder !== null && room.order.includes(playerId)) return ["W", 0];
@@ -148,23 +141,24 @@ function playerStatus(room: Room, playerId: string): [string, number] {
 }
 function phoneState(room: Room, playerId: string) {
   const [state, turn] = playerStatus(room, playerId);
-  return { host: false, name: room.players[playerId].name, state, turn, question: room.question, round_active: room.holder !== null };
+  return { host: false as const, name: room.players[playerId].name, state, turn, question: room.question, round_active: room.holder !== null };
 }
 function hostState(room: Room, now: number) {
   const players = activePlayers(room, now).map(([key, p]) => ({ name: p.name, transport: p.transport, holder: key === room.holder }));
-  return { host: true, question: room.question, round: room.round, round_active: room.holder !== null, message: room.message, holder: room.holder === null ? null : room.players[room.holder]?.name ?? null, players };
+  return { host: true as const, question: room.question, round: room.round, round_active: room.holder !== null, message: room.message, holder: room.holder === null ? null : room.players[room.holder]?.name ?? null, players };
 }
-function newToken() { return id(); }
+
+export type GameState = { code: string; token: string } & (ReturnType<typeof hostState> | ReturnType<typeof phoneState>);
 
 export async function createGame() {
   for (let attempt = 0; attempt < 100; attempt++) {
     const code = String(randomInt(0, 10000)).padStart(4, "0");
-    const state = await updateRecord(`room-${code}`, (room: Room | null) => {
+    const state = await updateRecord(`room-${code}`, (entry: { record: Room | null }) => {
       const now = nowSeconds();
-      if (room && now - room.updated <= ROOM_TIMEOUT) return null;
-      const token = newToken();
-      const newState = newRoom(now, token);
-      return { __record: newState, value: { token, ...hostState(newState, now) } };
+      if (entry.record && now - entry.record.updated <= ROOM_TIMEOUT) return null;
+      const token = id();
+      entry.record = newRoom(now, token);
+      return { token, ...hostState(entry.record, now) };
     });
     if (state) return { code, ...state };
   }
@@ -178,9 +172,10 @@ function validTurn(value: unknown): value is number {
 function validateDevices(value: unknown): Device[] {
   if (!Array.isArray(value) || value.length > PLAYER_LIMIT) throw new GameError("Invalid controller list.");
   const used = new Set<string>();
-  return (value as unknown[]).map(device => {
+  return value.map((device: unknown) => {
     if (!device || typeof device !== "object") throw new GameError("Invalid controller.");
-    const { id, transport, turn } = device as Record<string, unknown>;
+    if (!("id" in device && "transport" in device && "turn" in device)) throw new GameError("Invalid controller.");
+    const { id, transport, turn } = device;
     if (!match(id, /^[0-9a-f]{12}$/) || (transport !== "Wi-Fi" && transport !== "BLE") || !validTurn(turn) || used.has(id)) throw new GameError("Invalid controller.");
     used.add(id);
     return { id, transport, turn };
@@ -191,18 +186,16 @@ function validateName(value: unknown) {
   if (name === null || [...name].length > 30 || /[\u0000-\u001f\u007f-\u009f]/u.test(name)) throw new GameError("Enter a name of up to 30 characters.");
   return name;
 }
-async function limitEntryRequests(action: string, ip: string) {
+async function limitEntryRequests(type: "create" | "join", ip: string) {
   const hash = createHash("sha256").update(ip).digest("hex");
-  const type = action === "create" ? "create" : "join";
   const limit = type === "create" ? 8 : 40;
   const minute = Math.floor(Date.now() / 60000);
-  await updateRecord(`rate-${hash.slice(0, 2)}`, (record: RateRecord | null) => {
-    const activeRecord = record?.minute === minute ? record : { minute, ips: {} };
-    const count = (activeRecord.ips[hash]?.[type] ?? 0) + 1;
+  await updateRecord(`rate-${hash.slice(0, 2)}`, (entry: { record: RateRecord | null }) => {
+    if (entry.record?.minute !== minute) entry.record = { minute, ips: {} };
+    const requests = entry.record.ips[hash] ??= {};
+    const count = (requests[type] ?? 0) + 1;
     if (count > limit) throw new GameError("Too many attempts. Try again in a minute.", 429);
-    activeRecord.ips[hash] ??= {};
-    activeRecord.ips[hash][type] = count;
-    return { __record: activeRecord, value: true };
+    requests[type] = count;
   });
 }
 
@@ -210,26 +203,35 @@ export async function handleRequest(request: Record<string, unknown>, ip: string
   const action = request.action;
   const actions = ["create", "join", "connect", "poll", "pass", "start", "skip", "bridge", "disconnect", "leave"];
   if (typeof action !== "string" || !actions.includes(action)) throw new GameError("Unknown game action.");
-  if (["create", "join", "connect"].includes(action)) await limitEntryRequests(action, ip);
-  if (action === "create") return createGame();
+  if (action === "create") {
+    await limitEntryRequests("create", ip);
+    return createGame();
+  }
+  const entering = action === "join" || action === "connect";
+  if (entering) await limitEntryRequests("join", ip);
   const code = request.code;
   const token = typeof request.token === "string" ? request.token : "";
   if (!match(code, /^[0-9]{4}$/)) throw new GameError("Enter a four-digit game code.");
-  if (!["join", "connect"].includes(action) && !match(token, /^[0-9a-f]{32}$/)) throw new GameError("This connection has expired. Rejoin the game.", 403);
-  const turn = typeof request.turn === "number" ? request.turn : NaN;
-  const round = request.round;
-  if ((action === "pass" && !validTurn(turn)) || (["start", "skip"].includes(action) && (typeof round !== "number" || !Number.isInteger(round) || round < 0))) throw new GameError("Invalid round action.");
+  if (!entering && !match(token, /^[0-9a-f]{32}$/)) throw new GameError("This connection has expired. Rejoin the game.", 403);
+  const { round } = request;
+  const controlsRound = action === "start" || action === "skip";
+  if (controlsRound && (typeof round !== "number" || !Number.isInteger(round) || round < 0)) throw new GameError("Invalid round action.");
+  let turn = 0;
+  if (action === "pass") {
+    if (!validTurn(request.turn)) throw new GameError("Invalid round action.");
+    turn = request.turn;
+  }
   const devices = action === "bridge" ? validateDevices(request.devices) : [];
   const name = action === "join" ? validateName(request.name ?? "") : "";
 
-  return updateRecord(`room-${code}`, (room: Room | null) => {
+  return updateRecord(`room-${code}`, ({ record: room }: { record: Room | null }) => {
     const now = nowSeconds();
     if (!room || now - room.updated > ROOM_TIMEOUT) throw new GameError("Game code not found or expired.", 404);
     tick(room, now);
     room.updated = now;
     if (action === "connect") {
       if (Object.keys(room.bridges).length >= BRIDGE_LIMIT) throw new GameError("This game has reached its bridge limit.", 409);
-      const bridgeToken = newToken();
+      const bridgeToken = id();
       room.bridges[bridgeToken] = now;
       return { token: bridgeToken };
     }
@@ -267,14 +269,15 @@ export async function handleRequest(request: Record<string, unknown>, ip: string
     if (token === room.host) {
       if (action === "pass") throw new GameError("Only joined players can pass the potato.", 403);
       if (action === "leave") { room.updated = 0; return { left: true }; }
-      if (["start", "skip"].includes(action) && round === room.round) startRound(room, now, action === "skip");
+      if (controlsRound && round === room.round) startRound(room, now, action === "skip");
       return { code, token, ...hostState(room, now) };
     }
-    if (!room.players[token] || room.players[token].transport !== "Web") throw new GameError("This player connection has expired. Rejoin the game.", 403);
-    if (["start", "skip"].includes(action)) throw new GameError("Only the host can control the round.", 403);
+    const player = room.players[token];
+    if (player?.transport !== "Web") throw new GameError("This player connection has expired. Rejoin the game.", 403);
+    if (controlsRound) throw new GameError("Only the host can control the round.", 403);
     if (action === "leave") { removePlayer(room, token); return { left: true }; }
-    if (!connected(room.players[token], now) && activePlayers(room, now).length >= PLAYER_LIMIT) throw new GameError("This game is full.", 409);
-    room.players[token].seen = now;
+    if (!connected(player, now) && activePlayers(room, now).length >= PLAYER_LIMIT) throw new GameError("This game is full.", 409);
+    player.seen = now;
     if (action === "pass") passPotato(room, token, turn, now);
     return { code, token, ...phoneState(room, token) };
   });

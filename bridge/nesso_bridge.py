@@ -69,11 +69,17 @@ async def bluetooth_players(game, stop, report):
                 if not PLAYER_ID.fullmatch(identity):
                     return
                 status = game.check_in(identity, "BLE")
+                last_status = None
+                last_write = 0
                 while client.is_connected and not stop.is_set():
-                    await asyncio.wait_for(
-                        client.write_gatt_char(STATUS, status.encode("ascii"), response=True), 3
-                    )
-                    await asyncio.sleep(0.2)
+                    now = time.monotonic()
+                    # The firmware also needs a heartbeat when its display state hasn't changed.
+                    if status != last_status or now - last_write >= 1:
+                        await asyncio.wait_for(
+                            client.write_gatt_char(STATUS, status.encode("ascii"), response=True), 3
+                        )
+                        last_status, last_write = status, now
+                    await asyncio.sleep(0.1)
                     token = 0
                     if status.startswith("H "):
                         value = await asyncio.wait_for(client.read_gatt_char(BUTTON), 3)
@@ -153,21 +159,28 @@ class Bridge:
         self.statuses = {}
         self.last_sync = 0
         self.lock = Lock()
+        self.sync_needed = Event()
 
     def check_in(self, player_id, transport, pass_turn=0):
         now = time.monotonic()
         with self.lock:
-            if player_id not in self.devices and len(self.devices) >= MAX_DEVICES:
+            new_device = player_id not in self.devices
+            if new_device and len(self.devices) >= MAX_DEVICES:
                 return "R 0"
             _, _, saved_pass = self.devices.get(player_id, (0, None, 0))
             self.devices[player_id] = (now, transport, pass_turn or saved_pass)
+            status = self.statuses.get(player_id, "R 0")
+            if new_device or (pass_turn != saved_pass and status == f"H {pass_turn}"):
+                self.sync_needed.set()
             if now - self.last_sync > 3:
                 return "R 0"
-            return self.statuses.get(player_id, "R 0")
+            return status
 
     def sync(self):
         now = time.monotonic()
         with self.lock:
+            # A pass arriving after this snapshot must wake the next sync.
+            self.sync_needed.clear()
             self.devices = {
                 player_id: entry for player_id, entry in self.devices.items() if now - entry[0] <= 2
             }
@@ -263,7 +276,7 @@ def run_bridge(url, code, port, use_ble, stop, report):
                     previous = message
                 elif ids:
                     report("players", ids)
-                stop.wait(0.3 if detected else 1.1)
+                bridge.sync_needed.wait(0.15 if detected else 1.1)
             except RoomError as error:
                 if error.status in (400, 403, 404):
                     raise
