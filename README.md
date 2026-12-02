@@ -5,7 +5,7 @@ Play Hot Potato on [donkee.app](https://donkee.app/). The host and other players
 | Folder | Contents |
 | --- | --- |
 | [nesso/](nesso/) | Nesso N1 firmware and PlatformIO configuration |
-| [website/](website/) | PHP game, browser interface, questions, and deployment files |
+| [website/](website/) | Next.js game, API, Nesso setup pages, and deployment files |
 | [bridge/](bridge/) | Downloadable Python bridge with inline uv dependencies |
 
 ## Play on donkee.app
@@ -56,78 +56,54 @@ Match the full ID on the Nesso screen to the website’s **Players** list. In BL
 
 If PlatformIO cannot find the board, use a USB-C data cable. On macOS, unlock the Mac and allow the accessory if prompted. Hold the Nesso’s side **Power** button to enter download mode and run `pio device list`. Pass the resulting port to `pio run -d nesso -t upload --upload-port <device>`. [Nesso N1 user manual](https://docs.arduino.cc/tutorials/nesso-n1/user-manual)
 
-## Install on your own VPS
+## Run the Next.js website locally
 
-These steps use Debian or Ubuntu with nginx and PHP 8.1 or newer. Point a DNS record for your hostname at the VPS and allow inbound TCP ports 80 and 443. Use your actual hostname in place of `potato.example.com`.
+The website requires Node.js 20.9 or newer. Start it from the `website/` directory:
 
-### Prepare the release on your computer
+```sh
+cd website
+npm install
+npm run dev
+```
 
-From the repository root, build the firmware with PlatformIO. The build script excludes local Wi-Fi credentials.
+Open `http://localhost:3000`. The game API runs in the Next.js Node server and stores room state in `website/state` by default. Set `HOT_POTATO_STATE_DIR` to move that data outside the project directory.
+
+## Deploy with Coolify
+
+In Coolify, add a GitHub App source and install it for `jessegerth/CSCI-323-Hot-Potato` only. Create an application through that source and select the `main` branch.
+
+| Setting | Value |
+| --- | --- |
+| Build pack | Dockerfile |
+| Base Directory | `/website` |
+| Dockerfile Location | `/Dockerfile` |
+| Ports Exposes | `3000` |
+| Domain | `https://donkee.app` targeting internal port `3000` |
+| Health check | Use the Dockerfile check by leaving Coolify's dashboard health check disabled |
+
+Under **Persistent Storage**, add a **Volume Mount** named `hot-potato-state` with destination `/app/state`. The image sets `HOT_POTATO_STATE_DIR` to that directory. Next.js serves the game API and the Nesso downloads in the same container.
+
+Point the `donkee.app` DNS record at the VPS and make ports 80 and 443 reachable by the Coolify proxy. If Cloudflare proxying interferes with automatic certificate issuance, use a DNS challenge or set the record to DNS only. Select **Deploy** for the first release, then verify HTTPS, create a game with two browser players, and open the [Nesso firmware installer](https://donkee.app/nesso-files).
+
+Under **Advanced → Deployment**, confirm **Auto deploy** is set to **Deploy on push (webhooks)**. Future pushes to `main` trigger a build and deploy. Check **Deployments** after the next push to confirm Coolify received the event and deployed the new commit.
+
+## Deploy to a VPS with Hestia
+
+The included deployment script expects the existing Debian/Ubuntu VPS setup for `donkee.app`, Hestia, and nginx, plus Node.js 20.9 or newer and npm. Build the public Nesso firmware from the repository root on a computer with PlatformIO; the build excludes local Wi-Fi credentials and copies the binary into Next.js's public assets.
 
 ```sh
 sh website/deploy/build-nesso-firmware.sh
-```
-
-Replace `donkee.app` in `bridge/nesso_bridge.py` with your hostname so the downloadable bridge connects to your VPS by default. Update the HTTPS fallback link in `website/nesso-files.php` to use your hostname as well. Copy the `website/` and `bridge/` folders to the VPS, including the generated `website/nesso-files/hot-potato-nesso-n1.bin`.
-
-```sh
 tar -czf hot-potato-site.tar.gz website bridge
-scp hot-potato-site.tar.gz your-user@potato.example.com:~/
+scp hot-potato-site.tar.gz Jesse@donkee.app:~/
 ```
 
-### Install and configure the site on the VPS
-
-Install nginx, PHP-FPM, and Certbot. Run the remaining commands from the directory where you unpack the release.
+On the VPS, unpack the release and run the installer from the repository root. It builds and smoke-tests a versioned Next.js release before activating it, installs a systemd service on `127.0.0.1:3000`, configures the Hestia nginx include, and keeps game state under `/home/Jesse/tmp/hot-potato-state`.
 
 ```sh
-sudo apt update
-sudo apt install nginx php-cli php-fpm certbot python3-certbot-nginx
 mkdir -p ~/hot-potato
 tar -xzf ~/hot-potato-site.tar.gz -C ~/hot-potato
 cd ~/hot-potato
-php -v
-ls /run/php/php*-fpm.sock
+sudo sh website/deploy/install-website.sh
 ```
 
-Set `php_socket` to the PHP-FPM socket shown above and set `site` to your hostname. The standard Debian and Ubuntu PHP-FPM pool runs as `www-data`. If you use a custom pool, give its user ownership of the room directory.
-
-```sh
-site=potato.example.com
-php_socket=/run/php/php8.2-fpm.sock
-test -S "$php_socket"
-
-sudo install -d -m 0755 /opt/hot-potato/current/nesso-files
-sudo install -d -o www-data -g www-data -m 0700 /var/lib/hot-potato
-sudo install -m 0644 website/*.php website/game.js website/game.css \
-  website/website.css website/questions.json website/favicon.svg \
-  bridge/nesso_bridge.py /opt/hot-potato/current/
-sudo install -m 0644 website/nesso-files/installer.css \
-  website/nesso-files/manifest.json website/nesso-files/wifi-setup.js \
-  website/nesso-files/hot-potato-nesso-n1.bin /opt/hot-potato/current/nesso-files/
-
-sed -e "s|/run/php/php8.5-fpm-donkee.app.sock|$php_socket|g" \
-  -e 's|/home/Jesse/tmp/hot-potato-state|/var/lib/hot-potato|' \
-  -e 's|include fastcgi_params;|include /etc/nginx/fastcgi_params;|' \
-  website/deploy/nginx.hot-potato.conf |
-  sudo tee /etc/nginx/snippets/hot-potato.conf >/dev/null
-
-sudo tee /etc/nginx/sites-available/hot-potato >/dev/null <<EOF
-server {
-    listen 80;
-    server_name ${site};
-    include /etc/nginx/snippets/hot-potato.conf;
-    location / { return 404; }
-}
-EOF
-sudo ln -s /etc/nginx/sites-available/hot-potato /etc/nginx/sites-enabled/hot-potato
-sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx --redirect -d "$site"
-```
-
-The nginx include exposes the game routes and downloads, with room state stored separately under `/var/lib/hot-potato`. HTTPS enables the browser’s USB installer and Wi-Fi setup. Open `https://potato.example.com/`, create a room, and join from a second browser. Open `/nesso-files` to check the installer and bridge download. [nginx FastCGI reference](https://nginx.org/en/docs/http/ngx_http_fastcgi_module.html) · [Certbot setup](https://certbot.eff.org/instructions)
-
-## Deploy to donkee.app
-
-From the repository root on a computer with PlatformIO, run `sh website/deploy/build-nesso-firmware.sh` to generate the public firmware. It builds without the local Wi-Fi configuration. Include the generated `website/nesso-files/hot-potato-nesso-n1.bin` in the release copied to the VPS.
-
-Run `sudo sh website/deploy/install-website.sh` from the repository root on the donkee.app VPS. The site requires PHP 8.1 or newer. The installer packages a release under `/opt/hot-potato`, validates the Hestia nginx configuration, and reloads nginx. The PHP-FPM pool writes room state outside the public routes. Rooms expire after two hours of inactivity.
+The app keeps the existing `/hot-potato/api`, bridge download, `/nesso-files`, and `/nesso-files/wifi` paths. Nginx proxies these routes to the Next.js server. Rooms expire after two hours without activity.

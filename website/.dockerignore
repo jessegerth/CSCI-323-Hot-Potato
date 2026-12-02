@@ -1,0 +1,9 @@
+**/.DS_Store
+.env*
+.git
+.next
+deploy
+nesso-files
+node_modules
+state
+*.tsbuildinfo

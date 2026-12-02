@@ -4,3 +4,8 @@
 __pycache__/
 /nesso/include/wifi_config.h
 /website/nesso-files/hot-potato-nesso-n1.bin
+/website/.next/
+/website/next-env.d.ts
+/website/node_modules/
+/website/state/
+/website/tsconfig.tsbuildinfo

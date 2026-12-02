@@ -1,0 +1,199 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+
+type Player = { name: string; transport: string; holder: boolean };
+type GameState = {
+  code: string; token: string; host: boolean; question: string; round: number;
+  round_active: boolean; message?: string; holder?: string | null; players?: Player[];
+  name?: string; state?: "H" | "W" | "L" | "R"; turn?: number;
+};
+type Session = { code: string; token: string };
+type Action = "create" | "join" | "poll" | "pass" | "start" | "skip" | "leave";
+
+const STORAGE_KEY = "hot-potato-room";
+
+export default function Game() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [gameState, setGameState] = useState<GameState | null>(null);
+  const [entryStatus, setEntryStatus] = useState("");
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [pendingAction, setPendingAction] = useState<Action | null>(null);
+  const [copyLabel, setCopyLabel] = useState("Copy code");
+  const busy = useRef(false);
+  const currentSession = useRef<Session | null>(null);
+  const queued = useRef<{ action: Action; fields?: Record<string, unknown> } | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Session;
+        if (/^[0-9]{4}$/.test(parsed.code) && /^[0-9a-f]{32}$/.test(parsed.token)) {
+          currentSession.current = parsed;
+          setSession(parsed);
+        } else sessionStorage.removeItem(STORAGE_KEY);
+      }
+    } catch { /* The game remains usable when browser storage is blocked. */ }
+  }, []);
+
+  const reset = useCallback((message = "") => {
+    currentSession.current = null;
+    setSession(null);
+    setGameState(null);
+    setPendingAction(null);
+    setEntryStatus(message);
+    queued.current = null;
+    try { sessionStorage.removeItem(STORAGE_KEY); } catch { /* Ignore unavailable storage. */ }
+  }, []);
+
+  const request = useCallback(async (action: Action, fields: Record<string, unknown> = {}) => {
+    if (busy.current) {
+      if (action !== "poll") queued.current = { action, fields };
+      return;
+    }
+    busy.current = true;
+    const snapshot = currentSession.current;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 4500);
+    try {
+      const response = await fetch("/hot-potato/api", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...(snapshot ?? {}), ...fields, action }),
+        signal: controller.signal,
+      });
+      const data = await response.json();
+      if (snapshot !== currentSession.current) return;
+      if (!response.ok) {
+        if (!snapshot || response.status === 403 || response.status === 404) {
+          reset(data.error || "Could not enter the game.");
+        } else throw new Error(data.error || "Could not reach the game.");
+        return;
+      }
+      if (action === "leave") { reset(); return; }
+      if (!snapshot) {
+        const next = { code: data.code, token: data.token } as Session;
+        currentSession.current = next;
+        setSession(next);
+        try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* Optional persistence. */ }
+      }
+      setEntryStatus("");
+      setGameState(data as GameState);
+    } catch {
+      if (snapshot !== currentSession.current) return;
+      if (!snapshot) reset("Could not reach the game server. Try again.");
+      else setEntryStatus("Reconnecting to the game…");
+    } finally {
+      window.clearTimeout(timeout);
+      busy.current = false;
+      setPendingAction(null);
+      if (queued.current && currentSession.current) {
+        const next = queued.current;
+        queued.current = null;
+        void request(next.action, next.fields);
+      }
+    }
+  }, [reset]);
+
+  useEffect(() => {
+    if (!session) return;
+    const timer = window.setTimeout(() => void request("poll"), document.hidden ? 3000 : 700);
+    const refresh = () => { if (!document.hidden) void request("poll"); };
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [session, gameState, request]);
+
+  function command(action: Action, fields: Record<string, unknown> = {}) {
+    if (action !== "poll") setPendingAction(action);
+    void request(action, fields);
+  }
+
+  async function submitJoin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setEntryStatus("Joining game…");
+    await request("join", { code, name: name.trim() });
+  }
+
+  async function copyCode() {
+    if (!session) return;
+    try {
+      await navigator.clipboard.writeText(session.code);
+      setCopyLabel("Copied");
+      window.setTimeout(() => setCopyLabel("Copy code"), 1500);
+    } catch { setCopyLabel("Select the code to copy"); }
+  }
+
+  const stateLabel = gameState?.state === "H" ? "You have the potato!"
+    : gameState?.state === "W" ? "Waiting for the potato"
+    : gameState?.state === "L" ? "You lost!"
+    : gameState?.round_active ? "You’re in the next round"
+    : gameState?.question ? "Waiting for the next round" : "Waiting for the host to start";
+
+  return <main data-state={gameState?.host ? "host" : gameState?.state ?? (entryStatus.startsWith("Reconnect") ? "offline" : "join")}>
+    <header>
+      <h1>Hot Potato</h1>
+      {gameState && !gameState.host && <p id="player">{gameState.name}</p>}
+      {session && <div id="room-badge"><p>Game code</p><p id="room-code">{session.code}</p>
+        {gameState?.host && <button type="button" className="secondary" id="copy" onClick={copyCode}>{copyLabel}</button>}
+      </div>}
+    </header>
+
+    {!gameState ? <>
+      <div id="lobby" className="stack">
+        <section aria-labelledby="create-title">
+          <h2 id="create-title">Host a game</h2>
+          <p>Create a room and share its four-digit code. Once at least two players join, select <strong>Start round</strong>.</p>
+          <button type="button" disabled={Boolean(pendingAction)} onClick={() => { setEntryStatus("Creating game…"); void request("create"); }}>Create room</button>
+        </section>
+        <form id="join-form" aria-labelledby="join-title" onSubmit={submitJoin}>
+          <h2 id="join-title">Join a game</h2>
+          <p>Enter the host’s four-digit code and keep this page open during play.</p>
+          <label htmlFor="name">Your name <span>(optional)</span></label>
+          <input id="name" maxLength={30} autoComplete="nickname" value={name} onChange={event => setName(event.target.value)} />
+          <label htmlFor="code">Join code</label>
+          <input id="code" required pattern="[0-9]{4}" maxLength={4} inputMode="numeric" autoComplete="off" placeholder="0000" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ""))} />
+          <button type="submit" className="secondary" disabled={Boolean(pendingAction)}>Join game</button>
+        </form>
+        <section aria-labelledby="play-title">
+          <h2 id="play-title">How to play</h2>
+          <p>When you have the potato, answer the question aloud, then tap <strong>Pass potato</strong> on your phone or press <strong>KEY1</strong> on a Nesso.</p>
+          <p>Whoever holds the potato when the hidden timer runs out loses. The host can then select <strong>Next round</strong>.</p>
+        </section>
+      </div>
+      <p id="entry-status" role="status">{entryStatus}</p>
+      <details id="nesso">
+        <summary>Connect Nesso controllers</summary>
+        <ol>
+          <li>If this is your first time using the board, <a href="/nesso-files">install the Hot Potato firmware</a> over USB in Chrome or Edge.</li>
+          <li>On the bridge computer, <a href="https://docs.astral.sh/uv/getting-started/installation/">install uv</a>, <a href="/hot-potato/nesso_bridge.py" download>download the bridge</a>, and run <code>uv run nesso_bridge.py</code> from your download folder. The bridge uses Python 3.9+ with Tkinter.</li>
+          <li>Enter the same four-digit game code in the bridge window and select <strong>Connect</strong>. Leave it open during play. Connected boards appear in the host’s player list.</li>
+        </ol>
+        <dl><dt>Bluetooth</dt><dd>Turn on Bluetooth on the bridge computer and put the Nesso in BLE mode. Tap <strong>KEY2</strong> to switch modes if Wi-Fi is configured.</dd>
+          <dt>Wi-Fi</dt><dd>Use <a href="/nesso-files/wifi">Wi-Fi setup over USB</a> to join the bridge computer’s network. If the Nesso can’t find the bridge, save the IPv4 address shown in the bridge window under <strong>Connect directly to the bridge</strong> on that page.</dd></dl>
+      </details>
+      <noscript>Enable JavaScript to create or join a game.</noscript>
+    </> : <div id="game" className="stack">
+      <section id="round" aria-label="Current round">
+        <p id="status" role="status" aria-atomic="true">{gameState.host ? (gameState.holder === null ? gameState.message : `It’s ${gameState.holder}’s turn.`) : stateLabel}</p>
+        <h2 id="question" aria-live="polite">{gameState.question}</h2>
+        <p id="instruction">{!gameState.host && gameState.state === "H" ? "Say a correct answer aloud, then pass." : ""}</p>
+        {!gameState.host && gameState.state === "H" && <button type="button" disabled={pendingAction === "pass"} onClick={() => command("pass", { turn: gameState.turn })}>Pass potato</button>}
+        {gameState.host && <div id="host-controls">
+          {!gameState.round_active && <button type="button" disabled={(gameState.players?.length ?? 0) < 2 || Boolean(pendingAction)} onClick={() => command("start", { round: gameState.round })}>{gameState.round ? "Next round" : "Start round"}</button>}
+          {gameState.round_active && <button type="button" className="secondary" disabled={Boolean(pendingAction)} onClick={() => command("skip", { round: gameState.round })}>Skip round</button>}
+        </div>}
+      </section>
+      {gameState.host && <section id="roster" aria-labelledby="players-title">
+        <h2 id="players-title">Players</h2>
+        {(gameState.players?.length ?? 0) === 0 && <p>No players have joined yet.</p>}
+        <ul id="players">{gameState.players?.map((member, index) => <li key={`${member.name}-${index}`} data-holder={member.holder}>{member.name}{member.transport === "Web" ? "" : ` · ${member.transport}`}{member.holder ? " · Holding the potato" : ""}</li>)}</ul>
+      </section>}
+      <button id="exit" type="button" className="secondary" disabled={pendingAction === "leave"} onClick={() => {
+        if (gameState.host && !window.confirm("End this game for everyone?")) return;
+        command("leave");
+      }}>{gameState.host ? "End game" : "Leave game"}</button>
+      {entryStatus && <p role="status">{entryStatus}</p>}
+    </div>}
+  </main>;
+}
