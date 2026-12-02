@@ -6,9 +6,10 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev --no-audit --no-fund
 
-COPY next.config.ts tsconfig.json ./
+COPY next.config.ts postcss.config.mjs tsconfig.json ./
+COPY app ./app
+COPY lib ./lib
 COPY public ./public
-COPY src ./src
 RUN npm run build
 
 FROM node:24-bookworm-slim AS runtime

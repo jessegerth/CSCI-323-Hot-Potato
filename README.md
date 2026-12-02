@@ -62,11 +62,13 @@ The website requires Node.js 20.9 or newer. Start it from the `website/` directo
 
 ```sh
 cd website
-npm install
+npm ci
 npm run dev
 ```
 
 Open `http://localhost:3000`. The game API runs in the Next.js Node server and stores room state in `website/state` by default. Set `HOT_POTATO_STATE_DIR` to move that data outside the project directory.
+
+App Router routes live in `website/app/`, and shared game logic lives in `website/lib/`. Tailwind CSS is configured through `website/app/globals.css`. Run `npm run lint` and `npm run build` from `website/` before pushing changes.
 
 ## Deploy with Coolify
 

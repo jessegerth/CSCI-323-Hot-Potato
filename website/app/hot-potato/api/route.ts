@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { GameError, handleRequest } from "@/lib/game";
 
 export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
@@ -30,7 +29,7 @@ export async function POST(request: NextRequest) {
     if (!payload || Array.isArray(payload) || typeof payload !== "object") throw new GameError("Invalid game request.", 400);
     const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0].trim();
     const ip = forwarded || request.headers.get("x-real-ip") || "local";
-    const result = await handleRequest(payload, ip);
+    const result = await handleRequest(payload as Record<string, unknown>, ip);
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof GameError) return NextResponse.json({ error: error.message }, { status: error.status, headers: { "Cache-Control": "no-store" } });

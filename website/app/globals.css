@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #171717;
+  --color-panel: #242424;
+  --color-panel-edge: #646464;
+  --color-foreground: #f8f5ec;
+  --color-muted: #d1cfc6;
+  --color-accent: #ffce62;
+  --color-accent-ink: #251908;
+  --color-lost: #fa9487;
+  --color-waiting: #7babed;
+  --color-ready: #929cab;
+  --color-offline: #b39ac7;
+}
+
+@layer base {
+  :focus-visible {
+    @apply outline-3 outline-offset-4 outline-white;
+  }
+}
+
+@layer components {
+  .page-shell {
+    @apply mx-auto min-h-svh w-full max-w-[44rem] p-[clamp(1.25rem,5vw,3rem)];
+  }
+
+  .page-title {
+    @apply text-[clamp(1.75rem,6vw,2.75rem)] font-bold tracking-[-0.05em];
+  }
+
+  .panel {
+    @apply grid gap-4 rounded-3xl border bg-panel p-[clamp(1.25rem,5vw,2.5rem)];
+    border-color: var(--panel-border, var(--color-panel-edge));
+  }
+
+  .action {
+    @apply min-h-14 w-full cursor-pointer rounded-xl bg-accent px-3 font-extrabold text-accent-ink disabled:cursor-default disabled:bg-[#555e4e] disabled:text-foreground;
+  }
+
+  .action-secondary {
+    @apply border border-[#94918b] bg-transparent text-foreground disabled:border-panel-edge disabled:bg-transparent disabled:text-[#aaa79f];
+  }
+
+  .field {
+    @apply min-h-14 w-full rounded-xl border border-[#7f8a75] bg-[#161a15] px-[0.9rem] py-[0.65rem];
+  }
+
+  .text-link {
+    @apply text-accent underline underline-offset-2;
+  }
+
+  .panel-title {
+    @apply text-[clamp(1.35rem,5vw,1.75rem)]/tight font-bold text-balance;
+  }
+
+  esp-web-install-button:not(:defined) > [slot],
+  esp-web-install-button:defined > .installer-fallback {
+    @apply hidden;
+  }
+}
