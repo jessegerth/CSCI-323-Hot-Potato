@@ -85,7 +85,7 @@ Under **Persistent Storage**, add a **Volume Mount** named `hot-potato-state` wi
 
 Point the `donkee.app` DNS record at the VPS and make ports 80 and 443 reachable by the Coolify proxy. If Cloudflare proxying interferes with automatic certificate issuance, use a DNS challenge or set the record to DNS only. Select **Deploy** for the first release, then verify HTTPS, create a game with two browser players, and open the [Nesso firmware installer](https://donkee.app/nesso-files).
 
-Under **Advanced → Deployment**, confirm **Auto deploy** is set to **Deploy on push (webhooks)**. Future pushes to `main` trigger a build and deploy. Check **Deployments** after the next push to confirm Coolify received the event and deployed the new commit.
+Under **Advanced → Deployment**, confirm **Auto deploy** is set to **Deploy on push (webhooks)**. GitHub must be able to reach the Coolify App's webhook endpoint. After committing a change to `main`, run `git push origin main`. Check **Deployment Logs** in Coolify for the pushed commit and the build result.
 
 ## Deploy to a VPS with Hestia
 
